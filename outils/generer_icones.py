@@ -1,4 +1,4 @@
-"""Génère les images de l'interface dans icloud_albums/ (icône de l'appli et chevrons du sélecteur d'heure).
+"""Génère les images de l'interface dans icloud_albums/ (icône, chevrons du sélecteur d'heure, écran de démarrage).
 
 Usage : python outils/generer_icones.py
 Dessin par code avec QPainter : aucune dépendance au-delà de PySide6.
@@ -9,9 +9,12 @@ import struct
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")  # le rendu hors écran ne voit pas les polices système
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (
+    QColor, QFont, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient,
+)
 
 DOSSIER = Path(__file__).resolve().parent.parent / "icloud_albums"
 BLEU_CLAIR = QColor("#5AA9FF")
@@ -115,10 +118,41 @@ def ecrire_ico(chemin: Path, tailles: tuple[int, ...]) -> None:
     chemin.write_bytes(entete + entrees + b"".join(pngs))
 
 
+def ecran_demarrage() -> QImage:
+    """Image affichée pendant que l'exécutable se décompresse : logo, nom, indicateur de chargement."""
+    largeur, hauteur = 420, 260
+    image = QImage(largeur, hauteur, QImage.Format_RGB32)  # opaque : la fenêtre de démarrage n'a pas de transparence
+    image.fill(QColor("#EEF3FF"))
+    p = QPainter(image)
+    p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
+    p.setPen(Qt.NoPen)
+    # Mêmes taches de couleur floues que le fond de la fenêtre principale.
+    for x, y, rayon, couleur in ((0.05, 0.0, 300, "#BBD9FF"), (1.0, 0.25, 280, "#D9CCFF"), (0.35, 1.1, 260, "#FFD9E6")):
+        tache = QRadialGradient(QPointF(largeur * x, hauteur * y), rayon)
+        tache.setColorAt(0, QColor(couleur))
+        tache.setColorAt(1, QColor(255, 255, 255, 0))
+        p.setBrush(tache)
+        p.drawRect(0, 0, largeur, hauteur)
+    p.drawImage(QPointF((largeur - 88) / 2, 44), icone(88))
+    p.setPen(QColor("#1C1C1E"))
+    p.setFont(QFont("Segoe UI", 17, QFont.DemiBold))
+    p.drawText(QRectF(0, 142, largeur, 36), Qt.AlignCenter, "Albums iCloud")
+    # Indicateur de chargement : anneau gris et arc bleu. Image fixe, l'écran de démarrage ne sait pas animer.
+    anneau = QRectF(largeur / 2 - 13, 196, 26, 26)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(28, 28, 30, 36), 3.5))
+    p.drawEllipse(anneau)
+    p.setPen(QPen(QColor("#007AFF"), 3.5, Qt.SolidLine, Qt.RoundCap))
+    p.drawArc(anneau, 90 * 16, -100 * 16)  # angles en seizièmes de degré, depuis le haut
+    p.end()
+    return image
+
+
 def main() -> None:
     _app = QGuiApplication([])
     ecrire_ico(DOSSIER / "icone.ico", TAILLES_ICO)
     icone(256).save(str(DOSSIER / "icone.png"))
+    ecran_demarrage().save(str(DOSSIER / "demarrage.png"))
     # Chevrons du QSS, en 1x et @2x (Qt choisit selon l'échelle d'affichage).
     for suffixe, facteur in (("", 1), ("@2x", 2)):
         haut = picto_trace(10 * facteur, [(0.2, 0.65), (0.5, 0.35), (0.8, 0.65)], GRIS, 0.16)

@@ -1,6 +1,7 @@
 # Spécification PyInstaller : un seul exe, sans console. Construit par construire_exe.bat.
 import gzip
 import shutil
+import sys
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -50,7 +51,13 @@ with open(icloudpd_binary, "rb") as source, gzip.open(packed_icloudpd, "wb", com
     shutil.copyfileobj(source, packed)
 a.datas += [("icloudpd.gz", str(packed_icloudpd), "DATA")]
 icon = package / "icone.ico"
+parts = [PYZ(a.pure), a.scripts]
+if sys.platform == "win32":
+    # Image affichée pendant que l'exe se décompresse (10 à 20 s) ; fermée par __main__.py.
+    # Windows seulement : PyInstaller ne gère pas cet écran sous macOS, et il n'a pas été essayé sous Linux.
+    splash = Splash(str(package / "demarrage.png"), binaries=a.binaries, datas=a.datas, always_on_top=False)
+    parts += [splash, splash.binaries]
 exe = EXE(
-    PYZ(a.pure), a.scripts, a.binaries, a.datas,
+    *parts, a.binaries, a.datas,
     name="AlbumsiCloud", console=False, upx=False, icon=str(icon) if icon.exists() else None,
 )

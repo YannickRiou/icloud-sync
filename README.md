@@ -30,7 +30,7 @@
 
 Téléchargez le fichier de votre système dans les [Releases](https://github.com/YannickRiou/icloud-sync/releases), placez-le dans un dossier stable, puis lancez-le. Aucune installation de Python n'est nécessaire.
 
-- Le premier affichage prend 10 à 20 secondes : l'exécutable se décompresse à chaque lancement.
+- L'ouverture prend 10 à 20 secondes : l'exécutable se décompresse à chaque lancement. Sous Windows, un écran de démarrage s'affiche pendant ce temps.
 - Le fichier n'est pas signé. Windows SmartScreen ou macOS Gatekeeper peuvent demander une confirmation au premier lancement.
 - L'outil est développé et essayé sous Windows. Les exécutables Linux et macOS sont produits par l'intégration continue et n'ont pas été essayés en conditions réelles.
 
@@ -74,6 +74,8 @@ Les seuils sont des constantes en tête de [`icloud_albums/albums.py`](icloud_al
 ## Synchronisation quotidienne
 
 L'option crée une tâche « Albums iCloud » dans le Planificateur de tâches Windows. La synchronisation tourne alors sans fenêtre, si la session Windows est ouverte. Si le poste était éteint à l'heure prévue, elle démarre à l'ouverture de session suivante.
+
+Avec l'exécutable, l'écran de démarrage apparaît quelques secondes au lancement de la synchronisation, puis disparaît.
 
 Le déroulement est écrit dans `_journal.txt`, à la racine de la photothèque. Si l'exécutable est déplacé, désactivez puis réactivez l'option.
 

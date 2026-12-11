@@ -12,7 +12,18 @@ from .models import NO_WINDOW, PHOTO, SYNC_AUTH_REQUIRED, SYNC_DONE, VIDEO, Conf
 EXIT_FAILED, EXIT_AUTH_REQUIRED, EXIT_NO_SETTINGS = 1, 2, 3
 
 
+def close_splash() -> None:
+    """Ferme l'image de démarrage de l'exécutable Windows (voir albums_icloud.spec)."""
+    try:
+        import pyi_splash  # n'existe que dans l'exécutable construit avec cet écran
+    except ImportError:
+        return
+    pyi_splash.close()
+
+
 def main() -> None:
+    if sys.argv[1:2] in (["--sync"], ["--autotest"]):
+        close_splash()  # pas de fenêtre dans ces deux modes
     if sys.argv[1:2] == ["--sync"]:
         sys.exit(run_headless_sync())
     if sys.argv[1:2] == ["--autotest"]:  # diagnostic de l'exe empaqueté
@@ -25,6 +36,7 @@ def main() -> None:
     app = QApplication(sys.argv)
     window = MainWindow()
     window.show()
+    close_splash()
     sys.exit(app.exec())
 
 
