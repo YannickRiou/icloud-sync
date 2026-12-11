@@ -1,0 +1,81 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: AlbumsiCloud-windows
+            binary: dist/AlbumsiCloud.exe
+          - os: ubuntu-latest
+            artifact: AlbumsiCloud-linux
+            binary: dist/AlbumsiCloud
+          - os: macos-latest
+            artifact: AlbumsiCloud-macos
+            binary: dist/AlbumsiCloud
+    runs-on: ${{ matrix.os }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Bibliotheques systeme pour Qt (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
+
+      - name: Dependances
+        run: python -m pip install -r requirements.txt pytest pyinstaller==6.22.3
+
+      - name: Tests
+        run: python -m pytest tests -q
+
+      - name: Executable
+        run: python -m PyInstaller --noconfirm albums_icloud.spec
+
+      - name: Autodiagnostic de l'executable
+        shell: bash
+        run: |
+          "${{ matrix.binary }}" --autotest autotest.txt || { cat autotest.txt; exit 1; }
+          cat autotest.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.binary }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Nommer les fichiers par plateforme
+        run: |
+          mkdir release
+          mv artifacts/AlbumsiCloud-windows/AlbumsiCloud.exe release/AlbumsiCloud-windows.exe
+          mv artifacts/AlbumsiCloud-linux/AlbumsiCloud release/AlbumsiCloud-linux
+          mv artifacts/AlbumsiCloud-macos/AlbumsiCloud release/AlbumsiCloud-macos
+
+      - name: Publier la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" release/* --repo "${{ github.repository }}" --title "${{ github.ref_name }}" --generate-notes

@@ -1,0 +1,9 @@
+PySide6==6.12.1
+pillow==13.0.0
+pillow-heif==1.9.0
+imageio-ffmpeg==0.8.2
+numpy==2.4.6
+scipy==1.17.1
+keyring==25.7.0
+# La détection « session expirée » repose sur les messages de cette version.
+icloudpd==1.36.0
