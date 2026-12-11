@@ -760,6 +760,7 @@ class MainWindow(GlassBackground):
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
         self.status = QLabel("Prêt.")
+        self.status.setWordWrap(True)  # le temps restant peut allonger la ligne
         self.status.setObjectName("status")
         self.details_button = link_button("Afficher le détail")
         self.details_button.clicked.connect(lambda: self.set_details_visible(not self.journal.isVisible()))

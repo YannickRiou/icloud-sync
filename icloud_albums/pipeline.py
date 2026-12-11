@@ -112,6 +112,7 @@ def _organize(config: Config, state: dict, converter: "_Converter", on_log: LogF
     plan = albums.plan_albums(list(items.values()))
 
     in_progress = set(converter.pending.values())
+    outdated = 0
     for key, item in items.items():
         entry = state[key]
         album_dir = config.library_dir / plan[item.source]
@@ -124,11 +125,17 @@ def _organize(config: Config, state: dict, converter: "_Converter", on_log: LogF
             continue
         current = config.library_dir / entry["output"]
         # Fichier absent : supprimé ou rangé ailleurs par l'utilisateur, on n'y touche pas.
-        if current.exists() and current.parent != album_dir:
+        if current.exists() and entry.get("version", 1) < convert.VERSION and not should_stop():
+            converter.replaces[key] = current  # remplacé une fois la nouvelle conversion réussie
+            converter.submit(key, item, album_dir)
+            outdated += 1
+        elif current.exists() and current.parent != album_dir:
             album_dir.mkdir(parents=True, exist_ok=True)
             shutil.move(current, album_dir / current.name)
             entry["output"] = (album_dir / current.name).relative_to(config.library_dir).as_posix()
 
+    if outdated:
+        on_log(f"{outdated} fichiers convertis par une version précédente : reconversion depuis les originaux.")
     total, done = len(converter.pending), 0
     on_progress(done, total, STAGE_CONVERT)
     status = SYNC_DONE
@@ -152,6 +159,7 @@ class _Converter:
         self.videos: ThreadPoolExecutor | None = None  # créée à la première vidéo : l'encodeur décide du nombre
         self.pending: dict[Future, str] = {}  # conversion -> clé de l'original
         self.targets: dict[str, Path] = {}  # clé -> album, une fois les albums calculés
+        self.replaces: dict[str, Path] = {}  # clé -> ancien fichier converti, à supprimer s'il change de nom
         self.submitted = 0
 
     def submit(self, key: str, item: MediaItem, folder: Path) -> None:
@@ -189,7 +197,11 @@ class _Converter:
             if target is not None and output.parent != target:  # convertie avant le calcul des albums
                 target.mkdir(parents=True, exist_ok=True)
                 output = Path(shutil.move(output, target / output.name))
+            previous = self.replaces.pop(key, None)
+            if previous is not None and previous != output:  # autre album, ou MOV gardé au lieu du MP4
+                previous.unlink(missing_ok=True)
             state[key]["output"] = output.relative_to(self.config.library_dir).as_posix()
+            state[key]["version"] = convert.VERSION
         return len(finished)
 
     def cancel(self) -> None:

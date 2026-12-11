@@ -8,7 +8,7 @@
 
 [![Build](https://github.com/YannickRiou/icloud-sync/actions/workflows/build.yml/badge.svg)](https://github.com/YannickRiou/icloud-sync/actions/workflows/build.yml)
 
-<img src="docs/capture.png" width="380" alt="Fenêtre d'Albums iCloud pendant une synchronisation">
+<img src="docs/capture.png" width="420" alt="Fenêtre d'Albums iCloud pendant une synchronisation : téléchargement et conversion en parallèle, temps restant estimé">
 
 </div>
 
@@ -19,6 +19,7 @@
 | **Lecture seule** | Rien n'est modifié ni supprimé dans iCloud. |
 | **Qualité d'origine** | Originaux téléchargés en pleine taille. HEIC converti en JPG (qualité 95), MOV converti en MP4 sans perte. |
 | **Métadonnées conservées** | Date de prise de vue, fuseau, lieu, profil couleur et XMP des photos ; date, lieu et toutes les pistes des vidéos. Date des fichiers réglée sur la prise de vue. |
+| **Mises à jour sans effort** | Quand une nouvelle version améliore la conversion, les fichiers déjà convertis sont refaits automatiquement depuis les originaux, sans nouveau téléchargement. |
 | **Aucun fichier oublié** | Les formats non convertis (DNG, GIF…) sont copiés tels quels. Un MOV que le MP4 ne peut pas contenir entièrement est gardé en MOV. Un bilan vérifie à la fin que chaque original a sa copie. |
 | **Live Photos** | Seule la photo est gardée, pas la petite vidéo associée. |
 | **Noms datés** | `2026-08-12_14h32m05_IMG_1234.jpg` |

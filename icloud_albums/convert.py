@@ -16,6 +16,11 @@ from .models import NO_WINDOW, OTHER, PHOTO, MediaItem
 
 register_heif_opener()
 
+# Version de la conversion, notée dans l'état pour chaque fichier produit. À augmenter quand la conversion
+# change : les fichiers produits par une version précédente sont refaits depuis l'original à la synchronisation
+# suivante. 2 : profil couleur et XMP des photos, date, lieu et toutes les pistes des vidéos, date de création.
+VERSION = 2
+
 # Encodeurs H.264 matériels essayés dans l'ordre, réglés pour une qualité proche de libx264 -crf 18.
 _HARDWARE_ENCODERS = [
     ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0"],  # NVIDIA
