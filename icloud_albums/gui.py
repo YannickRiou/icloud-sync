@@ -526,6 +526,7 @@ _ICLOUDPD_LINE = re.compile(r"^\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d)\S* (DEBUG|INFO|W
 _ICLOUDPD_MESSAGES = [
     (re.compile(r"^Downloaded "), None),
     (re.compile(r"^Processing user"), None),
+    (re.compile(r"^Authenticating as "), lambda m: ("step", "Connexion à iCloud…")),
     (re.compile(r"^Downloading (\S+) original"), lambda m: (
         "step", "Recherche des nouveautés dans iCloud…" if m[1] == "???" else f"{m[1]} photos et vidéos dans iCloud.")),
     (re.compile(r"^Found \d+ consecutive previously downloaded"), lambda m: (
@@ -535,8 +536,18 @@ _ICLOUDPD_MESSAGES = [
 ]
 
 
+# Refus temporaire d'Apple (trop de tentatives de connexion), suivi par icloudpd d'un détail JSON.
+APPLE_REFUSAL_MARKER = "temporary refusing to serve icloudpd"
+APPLE_REFUSAL = ("Apple refuse temporairement la connexion, souvent après plusieurs tentatives rapprochées. "
+                 "Réessayez dans quelques heures, sans multiplier les tentatives.")
+
+
 def describe_log(line: str) -> tuple[str, str, str] | None:
     """(heure, niveau de LOG_STYLES, texte) d'une ligne du journal, ou None pour la masquer."""
+    if APPLE_REFUSAL_MARKER in line:
+        return datetime.now().strftime("%H:%M:%S"), "error", APPLE_REFUSAL
+    if line.strip()[:1] in ("{", "}", "[", "]", '"'):
+        return None  # détail JSON de la requête refusée : illisible et inutile ici
     found = _ICLOUDPD_LINE.match(line)
     if found:
         clock, level, text = found.groups()
@@ -769,6 +780,7 @@ class MainWindow(GlassBackground):
         self.journal.setFixedHeight(200)
         self.journal.document().setMaximumBlockCount(20000)  # garde-fou mémoire : les plus anciennes lignes sont retirées
         self.journal_problems = 0
+        self.apple_refused = False  # refus temporaire d'Apple vu dans le journal (voir APPLE_REFUSAL)
         self.journal.setAccessibleName("Journal de la synchronisation")
         self.journal.hide()  # replié par défaut
 
@@ -899,6 +911,7 @@ class MainWindow(GlassBackground):
             typed = ""
         self.refresh_account()
         self.save_settings()
+        self.apple_refused = False
         self.auth_thread = AuthThread(self.config())
         self.auth_thread.log.connect(self.add_log)
         self.auth_thread.code_requested.connect(self.ask_code)
@@ -920,6 +933,8 @@ class MainWindow(GlassBackground):
         self.auth_thread = None
         if opened:
             self.set_account_state("Connexion réussie", "ok")
+        elif self.apple_refused:
+            self.set_account_state("Refus temporaire d'Apple : réessayez dans quelques heures.", "error")
         else:
             self.set_account_state("La connexion a échoué.", "error")
             self.set_details_visible(True)
@@ -938,6 +953,7 @@ class MainWindow(GlassBackground):
         self.save_settings()
         self.journal.clear()
         self.journal_problems = 0
+        self.apple_refused = False
         self.progress.setRange(0, 0)  # indéterminée tant que le total est inconnu
         self.timeline.reset()
         self.set_status("Synchronisation en cours…")
@@ -955,6 +971,7 @@ class MainWindow(GlassBackground):
             return
         clock, level, text = described
         self.journal_problems += level in PROBLEM_LEVELS
+        self.apple_refused = self.apple_refused or text == APPLE_REFUSAL
         indent = 72 if level == "error_item" else 56  # retrait suspendu : la suite d'une ligne longue s'aligne sur le texte
         self.journal.append(
             f'<p style="margin:0 0 2px {indent}px; text-indent:-{indent}px">'
@@ -997,6 +1014,8 @@ class MainWindow(GlassBackground):
             self.set_account_state("Session absente ou expirée : cliquez sur « Se connecter ».", "error")
             self.add_log("Votre session iCloud est absente ou expirée. Cliquez sur « Se connecter », "
                          "saisissez le code de vérification, puis relancez la synchronisation.")
+        elif result == SYNC_FAILED and self.apple_refused:
+            self.set_status("Refus temporaire d'Apple : réessayez dans quelques heures.", error=True)
         elif result == SYNC_FAILED:
             self.set_status("La synchronisation a échoué.", error=True)
             self.set_details_visible(True)
