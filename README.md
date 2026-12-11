@@ -43,7 +43,7 @@ Téléchargez le fichier de votre système dans les [Releases](https://github.co
 
 ## Utilisation
 
-1. **Compte iCloud** : saisissez votre identifiant Apple et votre mot de passe, puis cliquez sur « Se connecter ». Une petite console demande le code de vérification reçu sur vos appareils Apple.
+1. **Compte iCloud** : saisissez votre identifiant Apple et votre mot de passe, puis cliquez sur « Se connecter ». Une boîte de dialogue demande le code de vérification reçu sur vos appareils Apple.
 2. **Photothèque** : choisissez le dossier qui recevra les albums.
 3. **Synchroniser** : la timeline indique l'étape en cours.
 

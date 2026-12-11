@@ -10,7 +10,6 @@ import gzip
 import os
 import queue
 import re
-import shlex
 import shutil
 import signal
 import subprocess
@@ -26,6 +25,9 @@ from .models import NO_WINDOW, SYNC_AUTH_REQUIRED, SYNC_DONE, SYNC_FAILED, SYNC_
 
 # Textes d'icloudpd 1.36 indiquant une session absente, expirée ou à valider.
 _AUTH_MARKERS = ("no password was provided", "no longer valid", "two-factor", "2fa")
+
+# Début du texte par lequel icloudpd 1.36 demande le code (ou l'indice d'un appareil pour un SMS).
+_CODE_PROMPT = "Please enter two-factor authentication code"
 
 # Entrée du trousseau lue par icloudpd (constante KEYRING_SYSTEM de son code).
 _KEYRING_SERVICE = "pyicloud://icloud-password"
@@ -80,35 +82,39 @@ def _session_args(config: Config) -> list[str]:
     return ["--username", config.apple_id, "--cookie-directory", str(config.cookie_dir)]
 
 
-def authenticate(config: Config) -> None:
-    """Ouvre une console où l'utilisateur saisit le code de vérification à deux facteurs.
+def authenticate(config: Config, ask_code: Callable[[], str | None], on_log: Callable[[str], None]) -> bool:
+    """Ouvre la session iCloud ; `ask_code` fournit le code de vérification, ou None pour annuler.
 
-    Le mot de passe vient du trousseau ; s'il n'y est pas, icloudpd le demande dans la console.
+    Le mot de passe vient du trousseau (enregistré avant l'appel). Retourne True si la session est ouverte.
     """
     command = [
         _icloudpd(), "--auth-only", *_session_args(config),
-        "--password-provider", "keyring", "--password-provider", "console", "--mfa-provider", "console",
+        "--password-provider", "keyring", "--mfa-provider", "console",
     ]
-    if sys.platform == "win32":
-        quoted = " ".join(f'"{part}"' for part in command)
-        # `/s /c "..."` : cmd ne retire que les guillemets externes, pas ceux des chemins.
-        # `pause` garde la console ouverte jusqu'à l'appui sur une touche.
-        script = (
-            f"{quoted} && (echo. & echo Connexion réussie.) "
-            "|| (echo. & echo La connexion a échoué.) & pause"
-        )
-        subprocess.Popen(f'cmd /s /c "{script}"', creationflags=subprocess.CREATE_NEW_CONSOLE)
-    elif sys.platform == "darwin":
-        # Terminal.app exécute la commande dans une nouvelle fenêtre.
-        shell_command = shlex.join(command).replace("\\", "\\\\").replace('"', '\\"')
-        subprocess.Popen(["osascript", "-e", f'tell application "Terminal" to do script "{shell_command}"',
-                          "-e", 'tell application "Terminal" to activate'])
-    else:
-        terminal = shutil.which("x-terminal-emulator") or shutil.which("gnome-terminal") or shutil.which("xterm")
-        if terminal is None:
-            raise FileNotFoundError("Aucun terminal trouvé pour saisir le code de vérification.")
-        # `read` garde le terminal ouvert pour lire le résultat.
-        subprocess.Popen([terminal, "-e", "sh", "-c", f"{shlex.join(command)}; echo; echo 'Entrée pour fermer'; read _"])
+    process = subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
+        start_new_session=sys.platform != "win32",
+    )
+    # Le prompt du code n'est pas terminé par un retour à la ligne : on lit caractère par caractère.
+    pending = ""
+    while char := process.stdout.read(1):
+        if char == "\n":
+            on_log(pending.rstrip())
+            pending = ""
+            continue
+        pending += char
+        if pending.endswith(": ") and _CODE_PROMPT in pending:
+            code = ask_code()
+            if code is None:
+                _kill_tree(process)
+                return False
+            process.stdin.write(code + "\n")  # le code n'est jamais journalisé
+            process.stdin.flush()
+            pending = ""
+    if pending:
+        on_log(pending.rstrip())
+    return process.wait() == 0
 
 
 def download(

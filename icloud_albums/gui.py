@@ -1,6 +1,7 @@
 """Fenêtre unique de l'application « Albums iCloud » (style « verre dépoli »)."""
 
 import os
+import queue
 from pathlib import Path
 
 from PySide6.QtCore import Property, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSettings, QSize, Qt, QThread, QTime, QUrl, Signal
@@ -8,7 +9,7 @@ from PySide6.QtGui import (
     QColor, QDesktopServices, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
 )
 from PySide6.QtWidgets import (
-    QAbstractButton, QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+    QAbstractButton, QApplication, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPlainTextEdit,
     QProgressBar, QPushButton, QScrollArea, QTimeEdit, QVBoxLayout, QWidget,
 )
 
@@ -339,6 +340,32 @@ class SyncThread(QThread):
         self.finished_with.emit(result)
 
 
+class AuthThread(QThread):
+    log = Signal(str)
+    code_requested = Signal()
+    finished_with = Signal(bool)  # session ouverte ou non
+
+    def __init__(self, config: Config):
+        super().__init__()
+        self.config = config
+        self.answers: queue.Queue = queue.Queue()  # code saisi, ou None pour annuler
+
+    def answer(self, code: str | None):
+        self.answers.put(code)
+
+    def ask_code(self) -> str | None:
+        self.code_requested.emit()  # la boîte de dialogue s'ouvre dans le thread de la fenêtre
+        return self.answers.get()
+
+    def run(self):
+        try:
+            opened = downloader.authenticate(self.config, self.ask_code, self.log.emit)
+        except Exception as error:
+            self.log.emit(f"Erreur : {error}")
+            opened = False
+        self.finished_with.emit(opened)
+
+
 class PrimaryButton(QPushButton):
     """Bouton plein : l'anneau de focus est peint dans la marge de 3 px que le QSS laisse autour."""
 
@@ -381,6 +408,7 @@ class MainWindow(GlassBackground):
         available = QApplication.primaryScreen().availableGeometry().height() - 48
         self.resize(520, min(930, available))  # tout le contenu sans défilement si l'écran le permet
         self.sync_thread: SyncThread | None = None
+        self.auth_thread: AuthThread | None = None
         self.reverting_schedule = False
         self.settings = QSettings("AlbumsICloud", "AlbumsICloud")
 
@@ -584,8 +612,9 @@ class MainWindow(GlassBackground):
     def refresh_buttons(self):
         filled = bool(self.apple_id.text().strip() and self.folder.text().strip())
         running = self.sync_thread is not None
-        self.sync_button.setEnabled(filled)
-        self.login_button.setEnabled(filled and not running)
+        authenticating = self.auth_thread is not None
+        self.sync_button.setEnabled(filled and not authenticating)
+        self.login_button.setEnabled(filled and not running and not authenticating)
         self.open_button.setEnabled(bool(self.folder.text().strip()))
 
     def password_saved(self) -> bool:
@@ -694,18 +723,31 @@ class MainWindow(GlassBackground):
             typed = ""
         self.refresh_account()
         self.save_settings()
-        try:
-            downloader.authenticate(self.config())
-        except OSError:  # ex. lecteur absent : la session iCloud est rangée dans la photothèque
-            self.set_account_state(
-                f"Dossier de la photothèque inaccessible : {self.folder.text().strip()}. Choisissez-en un autre.", "error"
-            )
-            return
-        except Exception as error:
-            self.set_account_state(f"Impossible d'ouvrir la connexion : {error}", "error")
-            return
-        self.set_account_state("Console ouverte : saisissez-y le code de vérification.", "ok")
-        self.add_log("Une console s'est ouverte : saisissez-y le code de vérification reçu sur vos appareils Apple.")
+        self.auth_thread = AuthThread(self.config())
+        self.auth_thread.log.connect(self.add_log)
+        self.auth_thread.code_requested.connect(self.ask_code)
+        self.auth_thread.finished_with.connect(self.auth_finished)
+        self.auth_thread.start()
+        self.set_account_state("Connexion en cours…", "")
+        self.refresh_buttons()
+
+    def ask_code(self):
+        code, accepted = QInputDialog.getText(
+            self, APP_NAME,
+            "Code de vérification à 6 chiffres reçu sur vos appareils Apple\n(ou « a » pour le recevoir par SMS) :",
+        )
+        code = code.strip()
+        self.auth_thread.answer(code if accepted and code else None)
+
+    def auth_finished(self, opened: bool):
+        self.auth_thread.wait()
+        self.auth_thread = None
+        if opened:
+            self.set_account_state("Connexion réussie", "ok")
+        else:
+            self.set_account_state("La connexion a échoué.", "error")
+            self.set_details_visible(True)
+        self.refresh_buttons()
 
     def open_library(self):
         Path(self.folder.text().strip()).mkdir(parents=True, exist_ok=True)
@@ -767,6 +809,9 @@ class MainWindow(GlassBackground):
     def closeEvent(self, event):
         self.password.clear()
         self.save_settings()
+        if self.auth_thread is not None:
+            self.auth_thread.answer(None)  # débloque l'attente du code et arrête icloudpd
+            self.auth_thread.wait()
         if self.sync_thread is not None:
             self.sync_thread.stop_requested = True
             self.sync_thread.wait()
