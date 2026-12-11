@@ -64,6 +64,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: docs/notes
+
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -78,4 +82,9 @@ jobs:
       - name: Publier la version
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" release/* --repo "${{ github.repository }}" --title "${{ github.ref_name }}" --generate-notes
+        # Notes rédigées dans docs/notes/<tag>.md ; à défaut, notes générées par GitHub.
+        run: |
+          notes="docs/notes/${{ github.ref_name }}.md"
+          if [ -f "$notes" ]; then notes_args=(--notes-file "$notes"); else notes_args=(--generate-notes); fi
+          gh release create "${{ github.ref_name }}" release/* --repo "${{ github.repository }}" \
+            --title "Albums iCloud ${{ github.ref_name }}" "${notes_args[@]}"
