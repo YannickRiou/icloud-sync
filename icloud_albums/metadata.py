@@ -10,31 +10,53 @@ import imageio_ffmpeg
 from PIL import Image
 from pillow_heif import register_heif_opener
 
-from .models import NO_WINDOW, PHOTO, VIDEO, MediaItem
+from .models import NO_WINDOW, OTHER, PHOTO, VIDEO, MediaItem
 
 register_heif_opener()
 
 PHOTO_EXTENSIONS = {".heic", ".heif", ".jpg", ".jpeg", ".png"}
 VIDEO_EXTENSIONS = {".mov", ".mp4", ".m4v"}
 
+# Fichiers qui ne viennent pas d'iCloud : téléchargement en cours d'icloudpd, fichiers système.
+_IGNORED_SUFFIXES = {".part"}
+_IGNORED_NAMES = {"thumbs.db", "desktop.ini"}
+
 _EXIF_IFD, _GPS_IFD = 0x8769, 0x8825
 _DATETIME_ORIGINAL, _DATETIME = 36867, 306
 
 
+def is_ignored(path: Path) -> bool:
+    """Vrai pour un fichier qui n'est pas un original iCloud (voir _IGNORED_SUFFIXES)."""
+    return path.name.startswith(".") or path.suffix.lower() in _IGNORED_SUFFIXES or path.name.lower() in _IGNORED_NAMES
+
+
 def read_media(path: Path) -> MediaItem | None:
-    """Renvoie None si le fichier n'est ni une photo ni une vidéo."""
+    """Renvoie None pour un fichier ignoré. Tout autre format est gardé, sans conversion (OTHER)."""
+    if is_ignored(path):
+        return None
     extension = path.suffix.lower()
     if extension in PHOTO_EXTENSIONS:
         reader, kind = _read_photo, PHOTO
     elif extension in VIDEO_EXTENSIONS:
         reader, kind = _read_video, VIDEO
     else:
-        return None
+        reader, kind = _read_other, OTHER
     try:
         taken_at, lat, lon = reader(path)
     except Exception:  # fichier illisible : on garde l'item, sans métadonnées
         taken_at = lat = lon = None
     return MediaItem(path, kind, taken_at, lat, lon)
+
+
+def _read_other(path: Path):
+    """EXIF si Pillow sait lire le format (DNG, GIF, WebP, TIFF…), sinon la date posée par icloudpd."""
+    try:
+        taken_at, lat, lon = _read_photo(path)
+    except Exception:
+        taken_at = lat = lon = None
+    if taken_at is None:  # icloudpd règle la date de modification sur la date de prise de vue iCloud
+        taken_at = datetime.fromtimestamp(path.stat().st_mtime)
+    return taken_at, lat, lon
 
 
 def _read_photo(path: Path):

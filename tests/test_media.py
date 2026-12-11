@@ -1,3 +1,4 @@
+import os
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -10,7 +11,7 @@ from pillow_heif import register_heif_opener
 
 from icloud_albums.convert import convert
 from icloud_albums.metadata import read_media
-from icloud_albums.models import NO_WINDOW, PHOTO, VIDEO, MediaItem
+from icloud_albums.models import NO_WINDOW, OTHER, PHOTO, VIDEO, MediaItem
 
 register_heif_opener()
 
@@ -43,8 +44,19 @@ def make_video(path: Path, *metadata: str) -> Path:
     return path
 
 
-def test_read_unknown_extension_returns_none(tmp_path):
-    assert read_media(tmp_path / "notes.txt") is None
+def test_read_ignored_file_returns_none(tmp_path):
+    assert read_media(tmp_path / "IMG_0001.HEIC.part") is None
+    assert read_media(tmp_path / "Thumbs.db") is None
+
+
+def test_unknown_format_is_kept_with_file_date(tmp_path):
+    path = tmp_path / "IMG_0001.DNG"
+    path.write_bytes(b"pas une image lisible")
+    os.utime(path, (1786530725, 1786530725))
+    item = read_media(path)
+    assert item.kind == OTHER and item.taken_at == datetime.fromtimestamp(1786530725)
+    output = convert(item, tmp_path, "out", False)
+    assert output.name == "out.dng" and output.read_bytes() == path.read_bytes()
 
 
 @pytest.mark.parametrize("name", ["a.jpg", "a.heic"])
@@ -122,6 +134,7 @@ def test_convert_mov_to_mp4(tmp_path, reencode):
     output = convert(item, tmp_path, "out", reencode)
     assert output == tmp_path / "out.mp4" and output.stat().st_size > 0
     assert read_media(output).kind == VIDEO
+    assert read_media(output).taken_at == datetime(2026, 8, 12, 14, 32, 5)  # date locale conservée
     assert not list(tmp_path.glob("*.partial*"))
 
 
@@ -129,5 +142,13 @@ def test_convert_failure_leaves_no_partial_file(tmp_path):
     source = tmp_path / "broken.mov"
     source.write_bytes(b"pas une video")
     with pytest.raises(Exception):
-        convert(MediaItem(source, VIDEO, None, None, None), tmp_path, "out", False)
+        convert(MediaItem(source, VIDEO, None, None, None), tmp_path, "out", True)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["broken.mov"]
+
+
+def test_mov_that_mp4_cannot_hold_is_kept_as_is(tmp_path):
+    source = tmp_path / "broken.mov"
+    source.write_bytes(b"pas une video")
+    output = convert(MediaItem(source, VIDEO, None, None, None), tmp_path, "out", False)
+    assert output.name == "out.mov" and output.read_bytes() == source.read_bytes()
+    assert not list(tmp_path.glob("*.partial*"))

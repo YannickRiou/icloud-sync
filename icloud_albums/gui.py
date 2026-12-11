@@ -1,20 +1,26 @@
 """Fenêtre unique de l'application « Albums iCloud » (style « verre dépoli »)."""
 
+import ctypes
+import html
 import os
 import queue
+import re
+import sys
+import time
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Property, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSettings, QSize, Qt, QThread, QTime, QUrl, Signal
+from PySide6.QtCore import Property, QEasingCurve, QEvent, QPointF, QPropertyAnimation, QRectF, QSettings, QSize, Qt, QThread, QTime, QUrl, Signal
 from PySide6.QtGui import (
     QColor, QDesktopServices, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
 )
 from PySide6.QtWidgets import (
-    QAbstractButton, QApplication, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPlainTextEdit,
+    QAbstractButton, QApplication, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QTextEdit,
     QProgressBar, QPushButton, QScrollArea, QTimeEdit, QVBoxLayout, QWidget,
 )
 
 from . import downloader, pipeline, scheduler
-from .models import STAGES, SYNC_AUTH_REQUIRED, SYNC_DONE, SYNC_FAILED, SYNC_STOPPED, Config
+from .models import STAGE_CONVERT, STAGE_DOWNLOAD, STAGES, SYNC_AUTH_REQUIRED, SYNC_DONE, SYNC_FAILED, SYNC_STOPPED, Config
 
 APP_NAME = "Albums iCloud"
 DEFAULT_AUTO_TIME = "20:00"
@@ -79,8 +85,8 @@ QTimeEdit::down-arrow { image: url({bas}); width: 10px; height: 10px; }
 QProgressBar { background: rgba(60, 60, 67, 36); border: none; border-radius: 3px; min-height: 6px; max-height: 6px; }
 QProgressBar::chunk { background: #007AFF; border-radius: 3px; }
 
-QPlainTextEdit { background: rgba(255, 255, 255, 190); border: 1px solid rgba(60, 60, 67, 36); border-radius: 12px;
-                 padding: 6px 8px; font-family: Consolas; font-size: 9pt; }
+QTextEdit { background: rgba(255, 255, 255, 215); border: 1px solid rgba(60, 60, 67, 36); border-radius: 12px;
+                 padding: 8px 10px; font-size: 9pt; }
 QScrollArea { background: transparent; border: none; }
 QWidget#content { background: transparent; }
 QScrollBar:vertical { background: transparent; width: 12px; margin: 6px 2px; }
@@ -245,26 +251,40 @@ class Timeline(QWidget):
         self.reset()
 
     def reset(self):
-        self._set([self.TODO] * len(STAGES), "")
+        self.main_stage: str | None = None
+        self.alongside: dict[str, str] = {}  # étapes lancées en avance -> compteur
+        self._set([self.TODO] * len(STAGES), {})
 
     def advance(self, stage: str, counter: str):
-        """Les étapes avant `stage` sont terminées, `stage` est en cours, les suivantes à venir."""
+        """Les étapes avant `stage` sont terminées, `stage` est en cours, les suivantes à venir
+        (sauf celles déjà lancées en parallèle, qui restent en cours)."""
+        self.main_stage = stage
         current = STAGES.index(stage)
         states = [self.DONE] * current + [self.ACTIVE] + [self.TODO] * (len(STAGES) - current - 1)
-        self._set(states, counter)
+        counters = {other: text for other, text in self.alongside.items() if STAGES.index(other) > current}
+        for other in counters:
+            states[STAGES.index(other)] = self.ACTIVE
+        self._set(states, {**counters, stage: counter})
+
+    def run_alongside(self, stage: str, counter: str):
+        """`stage` avance en même temps que l'étape en cours (la conversion pendant le téléchargement)."""
+        self.alongside[stage] = counter
+        states = list(self.states)
+        states[STAGES.index(stage)] = self.ACTIVE
+        self._set(states, {**self.counters, stage: counter})
 
     def complete(self):
-        self._set([self.DONE] * len(STAGES), "")
+        self._set([self.DONE] * len(STAGES), {})
 
     def fail(self):
-        """Arrêt ou échec : l'étape en cours passe en rouge, les suivantes restent grises."""
-        self._set([self.ERROR if state == self.ACTIVE else state for state in self.states], "")
+        """Arrêt ou échec : les étapes en cours passent en rouge, les suivantes restent grises."""
+        self._set([self.ERROR if state == self.ACTIVE else state for state in self.states], {})
 
-    def _set(self, states: list[str], counter: str):
-        self.states, self.counter = states, counter
+    def _set(self, states: list[str], counters: dict[str, str]):
+        self.states, self.counters = states, counters
         names = {self.TODO: "à venir", self.ACTIVE: "en cours", self.DONE: "terminée", self.ERROR: "interrompue"}
         self.setAccessibleDescription(", ".join(
-            f"{stage} : {names[state]}" + (f" ({counter})" if state == self.ACTIVE and counter else "")
+            f"{stage} : {names[state]}" + (f" ({counters[stage]})" if state == self.ACTIVE and counters.get(stage) else "")
             for stage, state in zip(STAGES, states)))
         self.update()
 
@@ -281,9 +301,10 @@ class Timeline(QWidget):
                 painter.drawLine(int(x + self.DOT / 2 + 6), int(middle), int(x + column - self.DOT / 2 - 6), int(middle))
             self._paint_dot(painter, x, middle, state)
             self._paint_label(painter, QRectF(x - column / 2 + 2, self.DOT + 10, column - 4, 40), stage, state)
-            if state == self.ACTIVE and self.counter:
+            if state == self.ACTIVE and self.counters.get(stage):
                 painter.setPen(QColor("#0057C2"))
-                painter.drawText(QRectF(x - column / 2, self.DOT + 48, column, 18), Qt.AlignHCenter | Qt.AlignTop, self.counter)
+                painter.drawText(QRectF(x - column / 2, self.DOT + 48, column, 18), Qt.AlignHCenter | Qt.AlignTop,
+                                 self.counters[stage])
 
     def _paint_dot(self, painter: QPainter, x: float, y: float, state: str):
         radius = self.DOT / 2
@@ -317,6 +338,90 @@ class Timeline(QWidget):
         painter.setFont(font)
         painter.setPen({self.TODO: QColor("#5F5F64"), self.ERROR: QColor("#C4001A")}.get(state, QColor("#1C1C1E")))
         painter.drawText(rect, Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, stage)
+
+
+class TitleButton(QAbstractButton):
+    """Bouton de la barre de titre intégrée, pictogramme dessiné : réduire, agrandir ou fermer."""
+
+    MINIMIZE, MAXIMIZE, RESTORE, CLOSE = "minimize", "maximize", "restore", "close"
+    NAMES = {MINIMIZE: "Réduire", MAXIMIZE: "Agrandir", RESTORE: "Restaurer", CLOSE: "Fermer"}
+
+    def __init__(self, kind: str):
+        super().__init__()
+        self.setFixedSize(46, 32)
+        self.setFocusPolicy(Qt.NoFocus)  # comme les boutons d'une barre de titre native
+        self.setAttribute(Qt.WA_Hover)
+        self.set_kind(kind)
+
+    def set_kind(self, kind: str):
+        self.kind = kind
+        self.setToolTip(self.NAMES[kind])
+        self.setAccessibleName(self.NAMES[kind])
+        self.update()
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        closing = self.kind == self.CLOSE
+        if self.isDown() or self.underMouse():
+            if closing:
+                background = QColor("#D70015" if self.isDown() else "#FF3B30")
+            else:
+                background = QColor(60, 60, 67, 46 if self.isDown() else 26)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(background)
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(3, 3, -3, -3), 8, 8)
+        hot = closing and (self.isDown() or self.underMouse())
+        painter.setPen(QPen(QColor("#FFFFFF" if hot else "#1C1C1E"), 1.2))
+        painter.setBrush(Qt.NoBrush)
+        x, y = self.width() / 2, self.height() / 2
+        if self.kind == self.MINIMIZE:
+            painter.drawLine(QPointF(x - 5, y), QPointF(x + 5, y))
+        elif self.kind == self.MAXIMIZE:
+            painter.drawRoundedRect(QRectF(x - 5, y - 5, 10, 10), 1.5, 1.5)
+        elif self.kind == self.RESTORE:
+            painter.drawRoundedRect(QRectF(x - 5, y - 3, 8, 8), 1.5, 1.5)
+            painter.drawPolyline([QPointF(x - 3, y - 5), QPointF(x + 5, y - 5), QPointF(x + 5, y + 3)])
+        else:
+            painter.drawLine(QPointF(x - 5, y - 5), QPointF(x + 5, y + 5))
+            painter.drawLine(QPointF(x - 5, y + 5), QPointF(x + 5, y - 5))
+
+
+class TitleBar(QWidget):
+    """Barre de titre intégrée au fond : on y déplace la fenêtre, un double clic l'agrandit."""
+
+    def __init__(self, window: QWidget):
+        super().__init__()
+        self.window_ = window
+        self.minimize = TitleButton(TitleButton.MINIMIZE)
+        self.maximize = TitleButton(TitleButton.MAXIMIZE)
+        self.close_ = TitleButton(TitleButton.CLOSE)
+        self.minimize.clicked.connect(window.showMinimized)
+        self.maximize.clicked.connect(self.toggle_maximized)
+        self.close_.clicked.connect(window.close)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 4, 4, 0)
+        row.setSpacing(0)
+        row.addStretch(1)
+        for button in (self.minimize, self.maximize, self.close_):
+            row.addWidget(button)
+
+    def toggle_maximized(self):
+        if self.window_.isMaximized():
+            self.window_.showNormal()
+        else:
+            self.window_.showMaximized()
+
+    def refresh(self):
+        self.maximize.set_kind(TitleButton.RESTORE if self.window_.isMaximized() else TitleButton.MAXIMIZE)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.window_.windowHandle().startSystemMove()  # gère aussi l'ancrage aux bords de Windows
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.toggle_maximized()
 
 
 class SyncThread(QThread):
@@ -394,13 +499,78 @@ def link_button(text: str) -> QPushButton:
     return button
 
 
+def remaining_time(seconds: float) -> str:
+    if seconds < 60:
+        return "moins d'une minute restante"
+    minutes = round(seconds / 60)
+    if minutes < 60:
+        return f"environ {minutes} min restante" + ("s" if minutes > 1 else "")
+    return f"environ {minutes // 60} h {minutes % 60:02d} restantes"
+
+
+# Journal : couleur et graisse de chaque niveau de message (contraste >= 4,5:1 sur le fond du journal).
+LOG_STYLES = {
+    "step": "color:#1C1C1E; font-weight:600",  # début d'une étape
+    "info": "color:#1C1C1E",
+    "detail": "color:#5F5F64",  # messages secondaires d'icloudpd
+    "success": "color:#1E7B34; font-weight:600",
+    "warning": "color:#9A5200; font-weight:600",
+    "error": "color:#C4001A; font-weight:600",
+    "error_item": "color:#C4001A",  # ligne d'une liste de problèmes
+}
+PROBLEM_LEVELS = {"warning", "error", "error_item"}
+
+# Ligne d'icloudpd : « 2026-12-11 21:04:05 INFO     message ».
+_ICLOUDPD_LINE = re.compile(r"^\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d)\S* (DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+(.*)$")
+# Messages fréquents d'icloudpd, traduits ; None : masqué (le compteur de la timeline suffit).
+_ICLOUDPD_MESSAGES = [
+    (re.compile(r"^Downloaded "), None),
+    (re.compile(r"^Processing user"), None),
+    (re.compile(r"^Downloading (\S+) original"), lambda m: (
+        "step", "Recherche des nouveautés dans iCloud…" if m[1] == "???" else f"{m[1]} photos et vidéos dans iCloud.")),
+    (re.compile(r"^Found \d+ consecutive previously downloaded"), lambda m: (
+        "info", "Plus de nouveautés : le reste est déjà téléchargé.")),
+    (re.compile(r"^All .* have been downloaded$"), lambda m: ("info", "Tout est téléchargé.")),
+    (re.compile(r"^Authentication completed successfully"), lambda m: ("success", "Connexion iCloud réussie.")),
+]
+
+
+def describe_log(line: str) -> tuple[str, str, str] | None:
+    """(heure, niveau de LOG_STYLES, texte) d'une ligne du journal, ou None pour la masquer."""
+    found = _ICLOUDPD_LINE.match(line)
+    if found:
+        clock, level, text = found.groups()
+        for pattern, translate in _ICLOUDPD_MESSAGES:
+            match = pattern.search(text)
+            if match:
+                return None if translate is None else (clock, *translate(match))
+        return clock, {"WARNING": "warning", "ERROR": "error", "CRITICAL": "error"}.get(level, "detail"), text
+    clock = datetime.now().strftime("%H:%M:%S")
+    if line.startswith(pipeline.VERIFY_PREFIX):
+        return clock, "success" if "tous présents" in line else "error", line
+    if line.startswith("  "):
+        return clock, "error_item", line.strip()
+    if line.startswith("Échec") or "expirée" in line:
+        return clock, "error", line
+    if line == "Synchronisation terminée.":
+        return clock, "success", line
+    if line == "Synchronisation interrompue.":
+        return clock, "warning", line
+    return clock, "step" if line.endswith("…") else "info", line
+
+
 def thousands(number: int) -> str:
     return f"{number:,}".replace(",", " ")
 
 
 class MainWindow(GlassBackground):
+    RESIZE_MARGIN = 6  # bord sans contenu où la souris redimensionne la fenêtre sans cadre
+
     def __init__(self):
         super().__init__()
+        # Sans barre de titre système : réduire, agrandir et fermer sont dans la fenêtre (TitleBar).
+        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
+        self.setMouseTracking(True)
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(QIcon(str(image("icone.ico"))))
         self.setStyleSheet(STYLE)
@@ -408,6 +578,7 @@ class MainWindow(GlassBackground):
         available = QApplication.primaryScreen().availableGeometry().height() - 48
         self.resize(520, min(930, available))  # tout le contenu sans défilement si l'écran le permet
         self.sync_thread: SyncThread | None = None
+        self.eta_origin = (None, 0.0, 0)  # ((étape, total), instant, fait) au début de l'étape
         self.auth_thread: AuthThread | None = None
         self.reverting_schedule = False
         self.settings = QSettings("AlbumsICloud", "AlbumsICloud")
@@ -420,7 +591,7 @@ class MainWindow(GlassBackground):
         content.setObjectName("content")
         scroll.setWidget(content)
         page = QVBoxLayout(content)
-        page.setContentsMargins(16, 28, 16, 4)
+        page.setContentsMargins(16, 0, 16, 4)
         page.setSpacing(0)
         page.addLayout(self.header())
         page.addSpacing(12)
@@ -429,12 +600,14 @@ class MainWindow(GlassBackground):
         page.addWidget(self.options_panel())
         page.addStretch(1)
 
+        self.title_bar = TitleBar(self)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        margin = self.RESIZE_MARGIN
+        layout.setContentsMargins(margin, 0, margin, 8)
         layout.setSpacing(0)
+        layout.addWidget(self.title_bar)
         layout.addWidget(scroll, 1)
         layout.addWidget(self.action_panel())
-        layout.setContentsMargins(0, 0, 0, 8)
 
         self.auto_sync.setChecked(scheduler.is_enabled())
         self.auto_time.setEnabled(self.auto_sync.isChecked())
@@ -590,9 +763,11 @@ class MainWindow(GlassBackground):
         self.status.setObjectName("status")
         self.details_button = link_button("Afficher le détail")
         self.details_button.clicked.connect(lambda: self.set_details_visible(not self.journal.isVisible()))
-        self.journal = QPlainTextEdit()
+        self.journal = QTextEdit()
         self.journal.setReadOnly(True)
-        self.journal.setFixedHeight(112)
+        self.journal.setFixedHeight(200)
+        self.journal.document().setMaximumBlockCount(20000)  # garde-fou mémoire : les plus anciennes lignes sont retirées
+        self.journal_problems = 0
         self.journal.setAccessibleName("Journal de la synchronisation")
         self.journal.hide()  # replié par défaut
 
@@ -761,6 +936,7 @@ class MainWindow(GlassBackground):
             return
         self.save_settings()
         self.journal.clear()
+        self.journal_problems = 0
         self.progress.setRange(0, 0)  # indéterminée tant que le total est inconnu
         self.timeline.reset()
         self.set_status("Synchronisation en cours…")
@@ -773,13 +949,36 @@ class MainWindow(GlassBackground):
         self.refresh_buttons()
 
     def add_log(self, line: str):
-        self.journal.appendPlainText(line)
+        described = describe_log(line)
+        if described is None:
+            return
+        clock, level, text = described
+        self.journal_problems += level in PROBLEM_LEVELS
+        indent = 72 if level == "error_item" else 56  # retrait suspendu : la suite d'une ligne longue s'aligne sur le texte
+        self.journal.append(
+            f'<p style="margin:0 0 2px {indent}px; text-indent:-{indent}px">'
+            f'<span style="color:#6C6C70">{clock}</span>&nbsp;&nbsp;{"&nbsp;" * 4 if level == "error_item" else ""}'
+            f'<span style="{LOG_STYLES[level]}">{html.escape(text)}</span></p>')
 
     def set_progress(self, done: int, total: int, stage: str):
+        counter = f"{thousands(done)} / {thousands(total)}" if total else ""
+        if stage == STAGE_CONVERT and self.timeline.main_stage == STAGE_DOWNLOAD:
+            self.timeline.run_alongside(stage, counter)  # barre et temps restant suivent le téléchargement
+            return
         self.progress.setRange(0, total)  # total == 0 : barre indéterminée
         self.progress.setValue(done if total else 0)
-        counter = f"{thousands(done)} / {thousands(total)}" if total else ""
         self.timeline.advance(stage, counter)
+        # Temps restant extrapolé depuis le rythme moyen de l'étape en cours, affiché après 5 s de mesure.
+        if self.eta_origin[0] != (stage, total):
+            self.eta_origin = ((stage, total), time.monotonic(), done)
+        _, started_at, started_done = self.eta_origin
+        elapsed = time.monotonic() - started_at
+        if self.sync_thread is None or self.sync_thread.stop_requested:
+            return  # garde « Arrêt en cours… »
+        status = "Synchronisation en cours…"
+        if total and done > started_done and elapsed >= 5:
+            status += " " + remaining_time(elapsed / (done - started_done) * (total - done)) + " pour cette étape."
+        self.set_status(status)
 
     def sync_finished(self, result: str):
         self.sync_thread.wait()
@@ -805,6 +1004,64 @@ class MainWindow(GlassBackground):
                 SYNC_DONE: "Synchronisation terminée.",
                 SYNC_STOPPED: "Synchronisation interrompue.",
             }[result])
+        if self.journal_problems and result in (SYNC_DONE, SYNC_STOPPED):
+            self.set_status({SYNC_DONE: "Terminée, à vérifier :", SYNC_STOPPED: "Interrompue, à vérifier :"}[result],
+                            error=True)
+            self.set_details_visible(True)
+
+    # --- fenêtre sans cadre ---------------------------------------------------
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if sys.platform == "win32":
+            try:  # Windows 11 : coins arrondis comme une fenêtre native (sans effet sous Windows 10)
+                preference = ctypes.c_int(2)  # DWMWCP_ROUND
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    int(self.winId()), 33, ctypes.byref(preference), ctypes.sizeof(preference))  # 33 : DWMWA_WINDOW_CORNER_PREFERENCE
+            except (AttributeError, OSError):
+                pass
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and hasattr(self, "title_bar"):
+            self.title_bar.refresh()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.isMaximized():  # liseré : sans cadre, la fenêtre se perdrait sur un fond clair
+            painter = QPainter(self)
+            painter.setPen(QPen(QColor(60, 60, 67, 70), 1))
+            painter.drawRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5))
+
+    def _resize_edges(self, position) -> Qt.Edge:
+        if self.isMaximized():
+            return Qt.Edge(0)
+        margin, edges = self.RESIZE_MARGIN, Qt.Edge(0)
+        if position.x() < margin:
+            edges |= Qt.LeftEdge
+        if position.x() >= self.width() - margin:
+            edges |= Qt.RightEdge
+        if position.y() < margin:
+            edges |= Qt.TopEdge
+        if position.y() >= self.height() - margin:
+            edges |= Qt.BottomEdge
+        return edges
+
+    def mouseMoveEvent(self, event):
+        edges = self._resize_edges(event.position())
+        cursors = {Qt.LeftEdge: Qt.SizeHorCursor, Qt.RightEdge: Qt.SizeHorCursor, Qt.TopEdge: Qt.SizeVerCursor,
+                   Qt.BottomEdge: Qt.SizeVerCursor, Qt.LeftEdge | Qt.TopEdge: Qt.SizeFDiagCursor,
+                   Qt.RightEdge | Qt.BottomEdge: Qt.SizeFDiagCursor, Qt.RightEdge | Qt.TopEdge: Qt.SizeBDiagCursor,
+                   Qt.LeftEdge | Qt.BottomEdge: Qt.SizeBDiagCursor}
+        if edges in cursors:
+            self.setCursor(cursors[edges])
+        else:
+            self.unsetCursor()
+
+    def mousePressEvent(self, event):
+        edges = self._resize_edges(event.position())
+        if event.button() == Qt.LeftButton and edges:
+            self.windowHandle().startSystemResize(edges)
 
     def closeEvent(self, event):
         self.password.clear()

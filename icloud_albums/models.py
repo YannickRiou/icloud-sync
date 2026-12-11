@@ -11,6 +11,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 PHOTO = "photo"
 VIDEO = "video"
+OTHER = "other"  # format non converti (DNG, GIF…) : copié tel quel dans son album
 
 # Résultats possibles d'un téléchargement ou d'une synchronisation complète.
 SYNC_DONE = "done"
@@ -51,6 +52,11 @@ class Config:
     @property
     def cookie_dir(self) -> Path:
         return self.library_dir / "_session"
+
+    @property
+    def download_complete_flag(self) -> Path:
+        """Présent si le dernier téléchargement est allé au bout : la suivante peut être incrémentale."""
+        return self.library_dir / "_telechargement_complet"
 
     @property
     def state_file(self) -> Path:

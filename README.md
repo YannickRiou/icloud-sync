@@ -18,6 +18,8 @@
 |---|---|
 | **Lecture seule** | Rien n'est modifié ni supprimé dans iCloud. |
 | **Qualité d'origine** | Originaux téléchargés en pleine taille. HEIC converti en JPG (qualité 95), MOV converti en MP4 sans perte. |
+| **Métadonnées conservées** | Date de prise de vue, fuseau, lieu, profil couleur et XMP des photos ; date, lieu et toutes les pistes des vidéos. Date des fichiers réglée sur la prise de vue. |
+| **Aucun fichier oublié** | Les formats non convertis (DNG, GIF…) sont copiés tels quels. Un MOV que le MP4 ne peut pas contenir entièrement est gardé en MOV. Un bilan vérifie à la fin que chaque original a sa copie. |
 | **Live Photos** | Seule la photo est gardée, pas la petite vidéo associée. |
 | **Noms datés** | `2026-08-12_14h32m05_IMG_1234.jpg` |
 | **Albums automatiques** | Voyages, journées marquantes et reste du mois, avec le nom de la ville en français. |
@@ -45,11 +47,16 @@ Téléchargez le fichier de votre système dans les [Releases](https://github.co
 
 1. **Compte iCloud** : saisissez votre identifiant Apple et votre mot de passe, puis cliquez sur « Se connecter ». Une boîte de dialogue demande le code de vérification reçu sur vos appareils Apple.
 2. **Photothèque** : choisissez le dossier qui recevra les albums.
-3. **Synchroniser** : la timeline indique l'étape en cours.
+3. **Synchroniser** : la timeline indique l'étape en cours et le temps restant estimé.
 
 ```
 Téléchargement  →  Lecture des dates et lieux  →  Regroupement en albums  →  Conversion et rangement
+      └──────── conversion dès l'arrivée de chaque fichier ────────┘
 ```
+
+La conversion commence pendant le téléchargement, dans le dossier provisoire `_en_cours`. Les albums ne peuvent être calculés qu'une fois toute la photothèque connue : les fichiers déjà convertis y sont alors simplement déplacés. Photos et vidéos sont converties en parallèle, sans saturer le processeur. Si l'option de réencodage des vidéos est cochée, la carte graphique est utilisée quand elle le permet (NVIDIA, Intel, AMD, Mac).
+
+Après une première synchronisation complète, les suivantes s'arrêtent dès qu'elles retrouvent 100 fichiers consécutifs déjà téléchargés, au lieu de parcourir toute la photothèque iCloud.
 
 La session iCloud dure plusieurs semaines. Quand elle expire, l'outil demande de se reconnecter : le mot de passe est déjà enregistré, seul le code de vérification est à saisir.
 
@@ -95,6 +102,8 @@ Cette option n'existe que sous Windows.
 | `_originaux` | Cache des originaux. Le supprimer force un nouveau téléchargement complet. |
 | `_session` | Session iCloud. |
 | `_etat.json` | Mémoire de ce qui a déjà été traité. |
+| `_en_cours` | Fichiers convertis pendant le téléchargement, en attente de leur album. Vidé à la fin de la synchronisation. |
+| `_telechargement_complet` | Indique que le dernier téléchargement est allé au bout : le suivant peut s'arrêter aux nouveautés. |
 | `_journal.txt` | Journal de la dernière synchronisation automatique. |
 
 À savoir :

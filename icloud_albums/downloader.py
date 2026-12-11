@@ -32,6 +32,10 @@ _CODE_PROMPT = "Please enter two-factor authentication code"
 # Entrée du trousseau lue par icloudpd (constante KEYRING_SYSTEM de son code).
 _KEYRING_SERVICE = "pyicloud://icloud-password"
 
+# Téléchargement incrémental : icloudpd parcourt la photothèque de la plus récemment ajoutée à la plus
+# ancienne et s'arrête après ce nombre de fichiers consécutifs déjà présents.
+_UNTIL_FOUND = 100
+
 # Lignes du journal d'icloudpd 1.36 qui servent à suivre l'avancement.
 _TOTAL_LINE = re.compile(r"Downloading (\d+) original")
 _FILE_DONE_MARKERS = (" Downloaded ", " already exists", " deduplicated")
@@ -136,6 +140,12 @@ def download(
         "--size", "original", "--skip-live-photos", "--folder-structure", "none",
         "--no-progress-bar", "--password-provider", "keyring",
     ]
+    # Seulement après un téléchargement complet : un téléchargement interrompu laisse des trous
+    # derrière les fichiers récents déjà présents, que --until-found ne verrait pas.
+    incremental = config.download_complete_flag.exists()
+    if incremental:
+        command += ["--until-found", str(_UNTIL_FOUND)]
+    config.download_complete_flag.unlink(missing_ok=True)
     process = subprocess.Popen(
         command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
@@ -147,7 +157,7 @@ def download(
         on_log(line)
         auth_required = auth_required or any(marker in line.lower() for marker in _AUTH_MARKERS)
         announced = _TOTAL_LINE.search(line)
-        if announced:
+        if announced and not incremental:  # en incrémental, le total annoncé n'est pas ce qui sera parcouru
             total = int(announced.group(1))
         elif total and any(marker in line for marker in _FILE_DONE_MARKERS):
             done = min(done + 1, total)
@@ -157,6 +167,7 @@ def download(
         _kill_tree(process)
         return SYNC_STOPPED
     if process.wait() == 0:
+        config.download_complete_flag.touch()
         return SYNC_DONE
     return SYNC_AUTH_REQUIRED if auth_required else SYNC_FAILED
 
