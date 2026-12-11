@@ -62,9 +62,11 @@ def _icloudpd() -> str:
     if getattr(sys, "frozen", False):
         # Livré compressé (voir albums_icloud.spec) : sous macOS, PyInstaller modifie tout
         # binaire embarqué tel quel, et icloudpd ne démarre plus. On l'extrait au premier usage.
-        # icloudpd est lui aussi un exécutable PyInstaller : sans cela, il hérite de l'environnement
-        # de l'application et échoue sous macOS (« Failed to allocate PyConfig structure »).
+        # icloudpd est lui aussi un exécutable PyInstaller : il ne doit pas hériter des variables
+        # du lanceur (_MEIPASS2, _PYI_*), sinon il charge le Python de l'application et échoue sous macOS.
         os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        for var in [v for v in os.environ if v == "_MEIPASS2" or v.startswith("_PYI")]:
+            del os.environ[var]
         target = Path(sys._MEIPASS) / name
         if not target.exists():
             with gzip.open(Path(sys._MEIPASS) / "icloudpd.gz") as packed, open(target, "wb") as unpacked:
