@@ -5,6 +5,7 @@ from pathlib import Path
 import imageio_ffmpeg
 import pytest
 from PIL import Image
+from PIL.TiffImagePlugin import IFDRational
 from pillow_heif import register_heif_opener
 
 from icloud_albums.convert import convert
@@ -55,6 +56,17 @@ def test_read_photo_date_and_gps(tmp_path, name):
     assert item.taken_at == datetime(2026, 8, 12, 14, 32, 5)
     assert item.lat == pytest.approx(48.8566, abs=1e-4)
     assert item.lon == pytest.approx(-2.3522, abs=1e-4)  # ouest : négatif
+
+
+def test_read_photo_with_empty_gps_rationals_has_no_position(tmp_path):
+    exif = Image.Exif()
+    gps = exif.get_ifd(0x8825)
+    gps[1], gps[2] = "N", (IFDRational(0, 0),) * 3
+    gps[3], gps[4] = "E", (IFDRational(0, 0),) * 3
+    path = tmp_path / "nofix.jpg"
+    Image.new("RGB", (4, 4)).save(path, exif=exif.tobytes())
+    item = read_media(path)
+    assert item.lat is None and item.lon is None
 
 
 def test_read_corrupt_file_gives_item_without_metadata(tmp_path):

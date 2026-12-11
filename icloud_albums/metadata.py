@@ -1,5 +1,6 @@
 """Lecture de la date de prise de vue et de la position GPS d'une photo ou d'une vidéo."""
 
+import math
 import re
 import subprocess
 from datetime import datetime
@@ -51,6 +52,8 @@ def _read_photo(path: Path):
     if gps.get(2) and gps.get(4):
         lat = _to_degrees(gps[2], gps.get(1))
         lon = _to_degrees(gps[4], gps.get(3))
+        if not (math.isfinite(lat) and math.isfinite(lon)):  # GPS sans fix : rationnels 0/0 -> NaN
+            lat = lon = None
     return taken_at, lat, lon
 
 
