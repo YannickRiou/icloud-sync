@@ -59,7 +59,7 @@ def icone(taille: int) -> QImage:
         carte(p, centre + QPointF(0, -t * 0.03), cote, -10, QColor(255, 255, 255, 170))
     carte(p, centre + QPointF(0, t * 0.02), cote, 0, QColor("#FFFFFF"))
 
-    if taille >= 48:
+    if taille >= 24:  # la barre des tâches affiche du 24 ou du 32 px
         # Contenu de la photo de devant, clippé dans son rectangle arrondi.
         haut_gauche = QPointF(centre.x() - cote / 2, centre.y() + t * 0.02 - cote / 2)
         zone = QPainterPath()

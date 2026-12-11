@@ -696,6 +696,11 @@ class MainWindow(GlassBackground):
         self.save_settings()
         try:
             downloader.authenticate(self.config())
+        except OSError:  # ex. lecteur absent : la session iCloud est rangée dans la photothèque
+            self.set_account_state(
+                f"Dossier de la photothèque inaccessible : {self.folder.text().strip()}. Choisissez-en un autre.", "error"
+            )
+            return
         except Exception as error:
             self.set_account_state(f"Impossible d'ouvrir la connexion : {error}", "error")
             return

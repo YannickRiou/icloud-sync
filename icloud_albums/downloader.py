@@ -6,6 +6,7 @@ Windows (chiffré, lié au compte Windows), sous l'entrée qu'icloudpd lit avec
 garde ensuite un cookie de session dans `config.cookie_dir`.
 """
 
+import gzip
 import os
 import queue
 import re
@@ -57,8 +58,14 @@ def _icloudpd() -> str:
     """Chemin d'icloudpd : celui livré dans l'exécutable, sinon celui installé avec Python."""
     name = "icloudpd.exe" if sys.platform == "win32" else "icloudpd"
     if getattr(sys, "frozen", False):
-        # Binaire autonome copié dans l'exécutable : le lanceur pip exige Python.
-        return str(Path(sys._MEIPASS) / name)
+        # Livré compressé (voir albums_icloud.spec) : sous macOS, PyInstaller modifie tout
+        # binaire embarqué tel quel, et icloudpd ne démarre plus. On l'extrait au premier usage.
+        target = Path(sys._MEIPASS) / name
+        if not target.exists():
+            with gzip.open(Path(sys._MEIPASS) / "icloudpd.gz") as packed, open(target, "wb") as unpacked:
+                shutil.copyfileobj(packed, unpacked)
+            target.chmod(0o755)
+        return str(target)
     candidate = Path(sys.executable).with_name(name)
     if candidate.exists():
         return str(candidate)

@@ -1,5 +1,6 @@
 # Spécification PyInstaller : un seul exe, sans console. Construit par construire_exe.bat.
-import sys
+import gzip
+import shutil
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -41,7 +42,13 @@ a = Analysis([str(root / "albums_icloud.pyw")], pathex=[str(root)], binaries=bin
 unused_files = ("opengl32sw", "qt6quick", "qt6qml", "qt6pdf", "qt6network", "qt6virtualkeyboard", "qdirect2d")
 a.binaries = [b for b in a.binaries if not Path(b[0]).name.lower().startswith(unused_files)]
 a.datas = [d for d in a.datas if "translations" not in Path(d[0]).parts]
-a.datas += [("icloudpd.exe" if sys.platform == "win32" else "icloudpd", str(icloudpd_binary), "DATA")]
+# icloudpd est embarqué compressé : PyInstaller n'y voit pas un binaire et le laisse intact
+# (sous macOS il le re-signerait, ce qui l'empêche de démarrer). Extrait par downloader.py.
+packed_icloudpd = Path(workpath) / "icloudpd.gz"
+packed_icloudpd.parent.mkdir(parents=True, exist_ok=True)
+with open(icloudpd_binary, "rb") as source, gzip.open(packed_icloudpd, "wb", compresslevel=1) as packed:
+    shutil.copyfileobj(source, packed)
+a.datas += [("icloudpd.gz", str(packed_icloudpd), "DATA")]
 icon = package / "icone.ico"
 exe = EXE(
     PYZ(a.pure), a.scripts, a.binaries, a.datas,

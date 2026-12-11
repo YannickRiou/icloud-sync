@@ -117,7 +117,8 @@ def autotest(report: Path) -> int:
             lines.append(f"OK   {name} : {check()}")
         except Exception as error:
             failed = True
-            lines.append(f"FAIL {name} : {error!r}")
+            # stderr du sous-processus, quand il y en a un : c'est lui qui explique l'échec
+            lines.append(f"FAIL {name} : {error!r} {getattr(error, 'stderr', '') or ''}")
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return 1 if failed else 0
 
