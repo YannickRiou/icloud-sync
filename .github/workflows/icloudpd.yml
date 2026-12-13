@@ -1,0 +1,92 @@
+name: Suivi d'icloudpd
+
+# Chaque jour, compare la version d'icloudpd figée dans requirements.txt à la dernière publiée sur PyPI.
+# - Correctif de la même version mineure (1.36.x) : mise à jour sur main, puis nouvelle version de l'app.
+# - Nouvelle version mineure ou majeure : une issue, car les messages qu'analyse downloader.py peuvent changer.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+concurrency: icloudpd
+
+jobs:
+  suivi:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # commit et tag
+      issues: write    # version mineure à tester
+      actions: write   # lancer build.yml sur le tag
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags
+
+      - name: Comparer avec PyPI
+        id: versions
+        run: |
+          pinned=$(sed -n 's/^icloudpd==//p' requirements.txt)
+          latest=$(curl -sf https://pypi.org/pypi/icloudpd/json | python3 -c "import json,sys; print(json.load(sys.stdin)['info']['version'])")
+          last_tag=$(git tag --list 'v*' --sort=-v:refname | head -1)
+          released=$(git show "$last_tag:requirements.txt" | sed -n 's/^icloudpd==//p')
+          echo "Figée : $pinned, PyPI : $latest, dans $last_tag : $released"
+          kind=$(python3 - "$pinned" "$latest" <<'EOF'
+          import sys
+          pinned, latest = (tuple(int(part) for part in v.split(".")) for v in sys.argv[1:])
+          if latest <= pinned:
+              print("none")
+          elif latest[:2] == pinned[:2]:
+              print("patch")
+          else:
+              print("minor")
+          EOF
+          )
+          { echo "pinned=$pinned"; echo "latest=$latest"; echo "kind=$kind"; echo "last_tag=$last_tag"; echo "released=$released"; } >> "$GITHUB_OUTPUT"
+
+      - name: Signaler une nouvelle version mineure
+        if: steps.versions.outputs.kind == 'minor'
+        run: |
+          title="icloudpd ${{ steps.versions.outputs.latest }} à tester"
+          if gh issue list --state all --search "\"$title\" in:title" --json number --jq 'length' | grep -qx 0; then
+            gh issue create --title "$title" --body "La version figée est ${{ steps.versions.outputs.pinned }}. Une nouvelle version mineure peut changer les messages qu'analyse \`downloader.py\` : vérifier les [notes de version](https://github.com/icloud-photos-downloader/icloud_photos_downloader/releases/tag/v${{ steps.versions.outputs.latest }}), puis monter la version à la main."
+          fi
+
+      - name: Appliquer le correctif
+        if: steps.versions.outputs.kind == 'patch'
+        run: |
+          sed -i "s/^icloudpd==.*/icloudpd==${{ steps.versions.outputs.latest }}/" requirements.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Passe icloudpd à ${{ steps.versions.outputs.latest }}"
+
+      # Publie si la version figée (éventuellement montée à l'étape précédente) n'est pas celle du dernier tag.
+      - name: Publier une nouvelle version de l'app
+        run: |
+          current=$(sed -n 's/^icloudpd==//p' requirements.txt)
+          released="${{ steps.versions.outputs.released }}"
+          last_tag="${{ steps.versions.outputs.last_tag }}"
+          if [ "$current" = "$released" ]; then
+            git push origin HEAD:main  # rien à pousser si aucun commit
+            exit 0
+          fi
+          # v1.2 -> v1.2.1, v1.2.1 -> v1.2.2
+          IFS=. read -r major minor patch <<< "${last_tag#v}"
+          tag="v$major.$minor.$(( ${patch:-0} + 1 ))"
+          cat > "docs/notes/$tag.md" <<EOF
+          Met à jour icloudpd, l'outil qui télécharge les photos depuis iCloud, de la version $released à la version $current, pour profiter de ses derniers correctifs.
+
+          Téléchargez le fichier de votre système ci-dessous et remplacez l'ancien.
+
+          Détail des correctifs : [notes de version d'icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader/releases).
+          EOF
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "docs/notes/$tag.md"
+          git commit -m "Notes de version $tag"
+          git tag "$tag"
+          git push origin HEAD:main "$tag"
+          # Un tag poussé avec GITHUB_TOKEN ne déclenche aucun workflow : on lance le build explicitement.
+          gh workflow run build.yml --ref "$tag"

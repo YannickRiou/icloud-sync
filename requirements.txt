@@ -6,4 +6,4 @@ numpy==2.4.6
 scipy==1.17.1
 keyring==25.7.0
 # La détection « session expirée » repose sur les messages de cette version.
-icloudpd==1.36.0
+icloudpd==1.36.2
