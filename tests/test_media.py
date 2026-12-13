@@ -127,6 +127,26 @@ def test_convert_heic_keeps_exif_and_orientation(tmp_path):
     assert read_media(output).lat is not None
 
 
+def test_convert_png_drops_xmp_too_long_for_jpeg(tmp_path):
+    source = tmp_path / "a.png"
+    Image.new("RGB", (40, 20)).save(source, exif=make_exif(), xmp=b"<x>" + b"a" * 70000 + b"</x>")
+    output = convert(MediaItem(source, PHOTO, None, None, None), tmp_path, "out", False)
+    assert output == tmp_path / "out.jpg"
+    assert read_media(output).taken_at == datetime(2026, 8, 12, 14, 32, 5)
+
+
+@pytest.mark.parametrize("size, description", [((10, 70000), ""), ((40, 20), "x" * 70000)])
+def test_photo_that_jpeg_cannot_hold_is_kept_as_is(tmp_path, size, description):
+    source = tmp_path / "a.png"
+    exif = Image.Exif()
+    exif[270] = description
+    Image.new("RGB", size).save(source, exif=exif.tobytes())
+    output = convert(MediaItem(source, PHOTO, None, None, None), tmp_path, "out", False)
+    assert output == tmp_path / "out.png"
+    assert output.read_bytes() == source.read_bytes()
+    assert not list(tmp_path.glob("*.partial*"))
+
+
 @pytest.mark.parametrize("reencode", [False, True])
 def test_convert_mov_to_mp4(tmp_path, reencode):
     source = make_video(tmp_path / "v.mov", "com.apple.quicktime.creationdate=2026-08-12T14:32:05+0200")

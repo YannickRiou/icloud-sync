@@ -34,6 +34,12 @@ _SOFTWARE_ENCODER = ["-c:v", "libx264", "-crf", "18"]
 # ffmpeg ne garderait qu'une piste vidéo et une piste audio.
 _ALL_STREAMS = ["-map", "0", "-c:d", "copy"]
 _MEDIA_STREAMS = ["-map", "0:v", "-map", "0:a?"]  # réencodage seulement, si le MP4 refuse une piste de données
+
+# Limites du format JPEG : côté de l'image en pixels, puis blocs EXIF et XMP en octets (un segment de 64 Ko chacun).
+_JPEG_MAX_SIDE = 65500
+_JPEG_MAX_EXIF = 65533
+_JPEG_MAX_XMP = 65504
+
 _encoder_lock = threading.Lock()
 _encoder: list[str] | None = None
 
@@ -50,7 +56,10 @@ def convert(item: MediaItem, dest_dir: Path, base_name: str, reencode_video: boo
         if item.kind == OTHER:
             shutil.copyfile(item.source, temporary)
         elif item.kind == PHOTO:
-            _write_photo(item.source, temporary)
+            if not _write_photo(item.source, temporary):
+                # Le JPEG ne peut pas contenir cette photo : on garde l'original tel quel.
+                shutil.copyfile(item.source, temporary)
+                final = dest_dir / (base_name + item.source.suffix.lower())
         else:
             try:
                 _write_video(item.source, temporary, reencode_video)
@@ -96,18 +105,28 @@ def _set_windows_creation_time(path: Path, timestamp: float) -> None:
         kernel32.CloseHandle(handle)
 
 
-def _write_photo(source: Path, target: Path) -> None:
+def _write_photo(source: Path, target: Path) -> bool:
+    """Renvoie False, sans rien écrire, si le JPEG ne peut pas contenir la photo (limites de _JPEG_MAX_*)."""
     if source.suffix.lower() in (".jpg", ".jpeg"):
         shutil.copyfile(source, target)
-        return
+        return True
+    try:
+        image = Image.open(source)
+    except Image.DecompressionBombError:  # plus de 179 mégapixels : Pillow refuse de la décoder
+        return False
     # pillow-heif applique déjà la rotation HEIF et remet l'orientation EXIF à 1 : pas de transpose.
-    with Image.open(source) as image:
+    with image:
+        exif = image.info.get("exif") or b""  # la clé peut exister avec la valeur None
+        xmp = image.info.get("xmp") or b""
+        if max(image.size) > _JPEG_MAX_SIDE or len(exif) > _JPEG_MAX_EXIF:
+            return False
         image.convert("RGB").save(
-            target, "JPEG", quality=95,
-            exif=image.info.get("exif") or b"",  # la clé peut exister avec la valeur None
+            target, "JPEG", quality=95, exif=exif,
             icc_profile=image.info.get("icc_profile"),  # Display P3 des iPhone : sans lui, couleurs ternes
-            xmp=image.info.get("xmp") or b"",
+            # Un XMP trop long (retouches, annotations) est abandonné : la date et le lieu sont dans l'EXIF.
+            xmp=xmp if len(xmp) <= _JPEG_MAX_XMP else b"",
         )
+    return True
 
 
 def _write_video(source: Path, target: Path, reencode: bool) -> None:
